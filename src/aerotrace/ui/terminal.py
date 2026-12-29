@@ -265,7 +265,14 @@ def _you_changed(change: dict) -> str:
 
 def proof_line(data: dict) -> str:
     p = data["proof"]
-    return (
+    c = p.get("compiler")
+    asked = (
+        f"compiler: {c['answered']:,} of {n_(c['variants'], 'build')} of {n_(c['files'], 'file')} answered"
+        f" ({'; '.join(c['compilers']) or 'none ran'}); "
+        if c
+        else ""
+    )
+    return asked + (
         f"index: {n_(p['index_files'], 'file')}, {n_(p['index_functions'], 'function')}; "
         f"followed callers up to {n_(p['depth'], 'step')} (stopped early: {'yes' if p['stopped_early'] else 'no'})"
     )

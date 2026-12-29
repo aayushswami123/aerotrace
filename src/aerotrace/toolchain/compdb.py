@@ -29,7 +29,7 @@ _UNSAFE_PREFIXES = ("-fplugin=", "-fpass-plugin=", "-fplugin-arg-")
 _UNSAFE_XCLANG = {"-load", "-plugin", "-add-plugin"}
 _DROP_WITH_VALUE = {"-o", "-MF", "-MT", "-MQ", "--serialize-diagnostics"}
 _DROP_FLAGS = {"-c", "-MD", "-MMD", "-MP", "-MG", "-M", "-MM", "--"}
-_WRAPPERS = {"ccache", "sccache", "distcc", "icecc"}
+WRAPPERS = {"ccache", "sccache", "distcc", "icecc"}
 
 
 @dataclass
@@ -135,7 +135,7 @@ def clean_args(args: list[str], source_file: str, directory: str) -> tuple[list[
     Returns (args, number of unsafe flags removed).
     """
     rest = list(args)
-    if rest and Path(rest[0]).name in _WRAPPERS:
+    if rest and Path(rest[0]).name in WRAPPERS:
         rest = rest[1:]
     rest = rest[1:]  # the compiler itself
     src_real = os.path.realpath(os.path.join(directory, source_file))
@@ -178,7 +178,7 @@ def target_from_compiler(args: list[str]) -> str | None:
     """'arm-none-eabi' from 'arm-none-eabi-gcc' (after any ccache wrapper), or None for a host compiler.
     We read the name only; the compiler is never run."""
     rest = list(args)
-    if rest and Path(rest[0]).name in _WRAPPERS:
+    if rest and Path(rest[0]).name in WRAPPERS:
         rest = rest[1:]
     if not rest:
         return None
@@ -219,7 +219,7 @@ def expand_response_files(
     return out, read, skipped
 
 
-def _entry_args(entry: dict) -> list[str]:
+def entry_args(entry: dict) -> list[str]:
     if "arguments" in entry:
         return list(entry["arguments"])
     return shlex.split(entry.get("command", ""))
@@ -244,7 +244,7 @@ def load_compdb(path: Path, root: Path, excludes: list[str]) -> FlagsReport:
         if src in units:
             units[src].configs += 1  # same file built more than once; we parse the first build
             continue
-        raw, n_rsp, skipped = expand_response_files(_entry_args(entry), directory, allowed)
+        raw, n_rsp, skipped = expand_response_files(entry_args(entry), directory, allowed)
         rsp_read += n_rsp
         rsp_skipped.update(skipped)
         args, unsafe = clean_args(raw, entry["file"], directory)

@@ -28,6 +28,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `aerotrace check --compile` (off by default, ADR 0009): also compiles the files the change reaches, in
+  every build variant in `compile_commands.json`, with your own compiler from `PATH`. New errors are BREAKS
+  with the compiler's own words. It runs in memory: no build scripts, no objects, nothing written in the
+  repo. A clean compile does not remove other findings. `--compile-budget SECONDS` limits the time.
+
 - `aerotrace check`: when something breaks, the first line now ends with the counts in the words the
   lists use, e.g. `(4 BREAKS, 19 AFFECTED)`. A coverage line comes before the proof line: `Checked 117
   of 117 files in this build (1 had parse errors).`, plus one short line for repo sources outside

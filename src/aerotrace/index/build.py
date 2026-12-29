@@ -128,6 +128,19 @@ def _cache_load(path: Path, key: str, root: Path) -> dict | None:
         return None
 
 
+def unit_files(root: Path) -> dict[str, frozenset[str]]:
+    """For each source file in the index's cache: every repo file its first build variant read (itself and
+    its headers). A source that is missing here was not parsed, so what it includes is not known."""
+    out: dict[str, frozenset[str]] = {}
+    for path in sorted((store.index_dir(root) / "cache").glob("*.json")):
+        try:
+            result = json.loads(path.read_text(encoding="utf-8"))["result"]
+            out[result["file"]] = frozenset(result["deps"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
 def _cache_save(path: Path, key: str, result: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".tmp{os.getpid()}")

@@ -27,7 +27,7 @@ against it), `docs/ROADMAP.md` (phases and their gates), `docs/decisions/` (ADRs
 6. **Never write into the user's source tree** except `.aerotrace/` (the index) and files the user asked
    `aerotrace install` to change. Edits are applied in memory only. **Never run build scripts** (`make`,
    `cmake`, `ninja`, configure, anything from the repo). The only programs we may run are a *trusted*
-   compiler and linker, on the edited code in a temp folder (ADR 0009). Today the code still runs none.
+   compiler and linker, on the edited code in a temp folder (ADR 0009). Today only `check --compile` does.
 7. **Out of scope for now:** languages other than C/C++ (Ada comes later), cloud or team features.
    **Dashboard and web UI work is paused until Phase 1 (Trust) passes** (`docs/ROADMAP.md`).
 
