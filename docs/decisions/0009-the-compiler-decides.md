@@ -56,5 +56,8 @@ The compiler and linker already know the answer. Until now we never ran them, be
   check keeps running in the background past it (quality bar line 6).
 - The result depends on the compiler version. It is part of the inputs, like the flags, so answers stay
   deterministic for the same code, flags, compiler and tool version.
-- Not done yet. Until it is built, the code still never runs the compiler, and the README and
+- Built in steps. Step 1 is `aerotrace check --compile` (off by default): it adds the compiler's errors as
+  BREAKS, and never removes an UNKNOWN or a BREAKS. Not built yet: link breaks, the user config that names
+  a trusted compiler, GCC with an edited header that is not saved, letting a clean compile settle an
+  UNKNOWN, and the hook and MCP server. Without `--compile` the code still never runs it, and the README and
   SECURITY.md say so.

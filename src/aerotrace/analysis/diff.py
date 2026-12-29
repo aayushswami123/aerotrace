@@ -767,6 +767,7 @@ def load_git(
         and Path(fd.old_path).suffix.lower() in CODE_EXTS
     ]
     outliner = outliner or Outliner(root)
+    outliner.base_sha = base.sha
     if every:
         # parse each old file with the old versions of the other changed files (its old headers)
         for rel in sorted(set(old_paths)):

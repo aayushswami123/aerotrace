@@ -25,7 +25,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from aerotrace.analysis import certainty, data, diff, graph, signature, symbols, unseen
+from aerotrace.analysis import certainty, compiled, data, diff, graph, signature, symbols, unseen
 from aerotrace.analysis import verdict as verdict_mod
 from aerotrace.analysis.certainty import EXACT, PROBABLE, UNKNOWN
 from aerotrace.analysis.diff import DiffImpact
@@ -124,6 +124,7 @@ class CheckResult:
     stopped_early: bool = False
     seconds_parsing: float = 0.0
     parses: int = 0
+    compiler: compiled.Report | None = None  # `--compile`: what the user's compiler said
 
 
 # ---------------------------------------------------------------- comparing two outlines
@@ -1199,6 +1200,71 @@ class _Run:
                        "were not compiled with the change; they are listed as unknown.",
                        short=f"{_n(len(files) - USER_FILES_COMPILED, 'file')} not compiled")  # fmt: skip
 
+    # -- the user's compiler (ADR 0009)
+
+    def compiler_answers(self, rep: compiled.Report) -> None:
+        """Every error the change causes is a BREAKS with the compiler's own words. This only adds: a clean
+        compile removes nothing found or not followed by the rest of the check."""
+        self.res.compiler = rep
+        places: dict[str, list[tuple]] = {}  # function or file -> its errors, in order
+        fns: dict[str, Fn] = {}
+        for d, name, sure in rep.errors:
+            fn = self._fn_at(d.file, d.line)
+            key = fn.id if fn is not None else f"file:{d.file}"
+            places.setdefault(key, []).append((d, name, sure))
+            if fn is not None:
+                fns[key] = fn
+        for key, errors in places.items():
+            d, name, sure = next((e for e in errors if e[2]), errors[0])
+            level, lines = EXACT if sure else PROBABLE, sorted({e[0].line for e in errors})
+            why = f"{name} says at line {d.line}: {d.text}"
+            if len(errors) > 1:
+                why += f" (and {_n(len(errors) - 1, 'more error')} here)"
+            if not sure:
+                why += "; the old version could not be compiled, so this error may be older than the change"
+            nodes = self.res.nodes
+            cur = nodes.get(BREAKS_ID.format(key)) or nodes.get(key)
+            if cur is not None and cur.status == "breaks":  # already found: add the compiler's words to it
+                cur.why = f"{cur.why}; {why}"
+                cur.lines = sorted({*cur.lines, *lines})
+                cur.certainty = EXACT if sure else cur.certainty
+            elif key in fns:
+                self.fn_node(fns[key], "breaks", level, "exact", why, 1, None, None, lines)
+            else:  # a type, a global, a macro, an include: the file itself is what does not build
+                self.add(Node(key, d.file, "file", d.file, d.line, "breaks", level, "exact", why, 1,
+                              lines=lines))  # fmt: skip
+        for reason, files in rep.unanswered.items():
+            some = ", ".join(files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
+            self.blind(
+                f"The compiler gave no full answer for {some}: {reason}."
+                if files
+                else f"Nothing was compiled: {reason}.",
+                short=f"{_n(len(files), 'file')} not fully checked by the compiler" if files else reason,
+            )
+        if rep.dropped:
+            some = ", ".join(rep.dropped[:5]) + (
+                f" and {len(rep.dropped) - 5} more" if len(rep.dropped) > 5 else ""
+            )
+            self.blind(f"Compiled without these build flags, which AeroTrace does not pass on: {some}.",
+                       unchecked=False)  # fmt: skip
+
+    def _fn_at(self, file: str, line: int) -> Fn | None:
+        """The indexed function at a line of the changed code. In patch mode an edited file's lines are those
+        of the patched text, so its outline is used and not the index."""
+        if file in self.patched:
+            f = next(
+                (f for f in self.patched[file].functions if f["line_start"] <= line <= f["line_end"]), None
+            )
+            fid = self.lookup._fn_in_file(f, file) if f is not None else None
+        else:
+            row = self.conn.execute(
+                "SELECT id FROM functions WHERE file = ? AND line_start <= ? AND line_end >= ? "
+                "ORDER BY line_start DESC, id LIMIT 1",
+                (file, line, line),
+            ).fetchone()
+            fid = row["id"] if row else None
+        return symbols.get(self.conn, fid) if fid else None
+
     # -- callers found by the diff walk
 
     def walk_hits(self) -> None:
@@ -1272,9 +1338,11 @@ def run(
     base: str | None = None,
     depth: int = 5,
     old: dict[str, Outline | None] | None = None,
+    compile_budget: float | None = None,
 ) -> CheckResult:
     """Everything `diff` finds, plus signature and data effects. `old`: git mode, outlines of the old
-    versions (from `diff.load_git`)."""
+    versions (from `diff.load_git`). `compile_budget`: also ask the user's compiler, for this many seconds
+    at most (0 = no limit); None = do not run it."""
     old = old or {}
     if mode == "patch":
         # parse each patched file with the other patched files (a .h and a .c changed together)
@@ -1331,6 +1399,11 @@ def run(
     if mode == "patch":
         r.proto_users(outliner, pairs)
     r.compile_users(outliner)
+    if compile_budget is not None:
+        r.compiler_answers(
+            compiled.ask(conn, root, diffs, mode=mode, sha=outliner.base_sha,
+                         build_dir=outliner.build_dir, budget=compile_budget)
+        )  # fmt: skip
     r.walk_hits()
     r.unseen_uses(diffs)
     for b in d.blind_spots:
@@ -1553,7 +1626,19 @@ def to_contract(
             "outside_build": len(outside),
             "outside_build_examples": outside[:OUTSIDE_EXAMPLES],
             **({"outside_build_files": outside} if list_outside else {}),
+            **({"compiler": _compiler_proof(res.compiler)} if res.compiler is not None else {}),
         },
+    }
+
+
+def _compiler_proof(rep: compiled.Report) -> dict:
+    return {
+        "compilers": rep.compilers,
+        "files": rep.files,
+        "variants": rep.variants,
+        "answered": rep.answered,
+        "errors": len(rep.errors),
+        "flags_left_out": rep.dropped,
     }
 
 
@@ -1604,10 +1689,11 @@ def check_loaded(
     outliner: Outliner,
     depth: int = 5,
     list_outside: bool = False,
+    compile_budget: float | None = None,
 ) -> dict:
     """The aerotrace-check JSON for a change, with an open index."""
     res = run(conn, root, change.diffs, mode=change.mode, outliner=outliner, base=change.base, depth=depth,
-              old=change.old)  # fmt: skip
+              old=change.old, compile_budget=compile_budget)  # fmt: skip
     return to_contract(conn, res, _tool(), list_outside=list_outside)
 
 
@@ -1620,6 +1706,7 @@ def check_change(
     build_dir: Path | None = None,
     depth: int = 5,
     list_outside: bool = False,
+    compile_budget: float | None = None,
 ) -> tuple[dict, str]:
     """Read the change, open the index with `open_index(want) -> (conn, note)`, and return (the
     aerotrace-check JSON, note about the index). Raises ValueError or GitError when the change can't be
@@ -1637,6 +1724,6 @@ def check_change(
     except Exception as e:
         return empty_contract("index_error", _tool(), f"The index could not be opened: {e}"), ""
     try:
-        return check_loaded(conn, root, change, outliner, depth, list_outside), note
+        return check_loaded(conn, root, change, outliner, depth, list_outside, compile_budget), note
     finally:
         conn.close()

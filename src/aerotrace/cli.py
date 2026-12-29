@@ -182,6 +182,13 @@ def _positive(text: str) -> int:
     return n
 
 
+def _seconds(text: str) -> float:
+    n = float(text)
+    if not 0 <= n < float("inf"):
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return n
+
+
 def _open(args: argparse.Namespace):
     """The index, rebuilt first when it was made by another AeroTrace version (it is only a cache)."""
     from aerotrace.index import store
@@ -343,6 +350,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             build_dir=build_dir,
             depth=args.depth,
             list_outside=args.all,
+            compile_budget=args.compile_budget if args.compile else None,
         )
     except (GitError, ValueError, OSError) as e:
         _err(f"error: {e}")
@@ -651,6 +659,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ck.add_argument("--json", action="store_true", help="print the aerotrace-check JSON (version 1)")
     ck.add_argument("--html", metavar="OUT.html", help="also write an offline HTML report")
+    ck.add_argument(
+        "--compile",
+        action="store_true",
+        help="also compile the files the change reaches with your own compiler (from PATH), in memory; "
+        "nothing is built or written in the repo",
+    )
+    ck.add_argument(
+        "--compile-budget",
+        type=_seconds,
+        default=60.0,
+        metavar="SECONDS",
+        help="most time for --compile (default 60; 0 = no limit, for CI)",
+    )
     ck.set_defaults(func=cmd_check)
 
     ts = with_root(

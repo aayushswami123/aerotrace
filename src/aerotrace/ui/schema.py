@@ -33,7 +33,7 @@ RUN_STATUSES = ("ok", "no_index", "index_error", "nothing_to_check")
 # Order matters: it is the rank used for display and layout.
 STATUSES = ("changed", "new", "removed", "breaks", "affected", "unknown", "no_effect")
 CHANGE_STATUSES = ("changed", "new", "removed")
-KINDS = ("function", "field", "global", "static_local")
+KINDS = ("function", "field", "global", "static_local", "file")
 EDGE_KINDS = ("calls", "reads", "writes")
 CERTAINTIES = LEVELS  # exact, probable, unknown
 SCOPES = ("change", "index")
