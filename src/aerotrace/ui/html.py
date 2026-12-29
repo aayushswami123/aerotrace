@@ -93,7 +93,8 @@ def _compact(data: dict) -> dict:
         ],
         "files": files,
         "icons": {s: _icon(s) for s in STATUSES},
-        "kinds": list(KINDS),
+        # "file" (the last one) is only there when the compiler was asked and named a whole file
+        "kinds": [k for k in KINDS if k != "file" or any(n["kind"] == k for n in data.get("nodes") or [])],
         "meaning": CERTAINTY_MEANING,
         "nodes": [
             [

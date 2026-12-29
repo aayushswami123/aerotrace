@@ -124,23 +124,220 @@ def find_compiler(driver: str, root: Path, temp: str) -> Compiler:
 
 # ---------------------------------------------------------------- which flags
 
+# Every switch here takes no separate value: one that does could swallow the next flag. Names are listed one by
+# one, never by a pattern such as `-f...`: compilers keep adding switches that load or write files.
 _PLAIN = re.compile(
-    r"-(?:O[0-3sgz]?|Ofast|g[A-Za-z0-9-]*|ansi|pedantic(?:-errors)?|w|pthread|undef|nostdinc(?:\+\+)?|pg"
+    r"-(?:O[0-3sgz]?|Ofast|ansi|pedantic(?:-errors)?|w|pthread|undef|nostdinc(?:\+\+)?|pg"
     r"|Qunused-arguments|no-canonical-prefixes|std=[A-Za-z0-9+:]+|stdlib=[A-Za-z0-9+]+"
     r"|-target=[A-Za-z0-9_.-]+|-param=[A-Za-z0-9-]+=[0-9]+)"
 )
 _WARNING = re.compile(r"-W(?![alp],)[A-Za-z0-9+#=_-]*")
-# -f and -m switches: never with a path in the value
-_SWITCH = re.compile(r"-[fm][A-Za-z0-9][A-Za-z0-9_+.-]*(?:=[A-Za-z0-9_+.,-]*)?")
-# switches that load code, pick a program, or make the compiler write files
-_SWITCH_NO = re.compile(
-    r"-(?:fplugin|fpass-plugin|fuse-ld|fuse-linker-plugin|fno-use-linker-plugin|mllvm|fmodule|fno-module|fprofile|fdump"
-    r"|fsave-optimization-record|ftime-trace|fcrash-diagnostics|fdiagnostics|fcolor-diagnostics|fansi"
-    r"|fmax-errors|ferror-limit|fsyntax-only|fintegrated-cc1|fno-integrated-cc1|foffload|flto|fthinlto|wrapper)"
+_F_NAMES = [
+    "exceptions",
+    "cxx-exceptions",
+    "non-call-exceptions",
+    "rtti",
+    "char8_t",
+    "signed-char",
+    "unsigned-char",
+    "short-enums",
+    "short-wchar",
+    "signed-bitfields",
+    "unsigned-bitfields",
+    "permissive",
+    "ms-extensions",
+    "ms-compatibility",
+    "delayed-template-parsing",
+    "gnu-keywords",
+    "gnu89-inline",
+    "asm",
+    "asm-blocks",
+    "builtin",
+    "freestanding",
+    "hosted",
+    "strict-aliasing",
+    "strict-overflow",
+    "wrapv",
+    "trapv",
+    "concepts",
+    "coroutines",
+    "coroutines-ts",
+    "sized-deallocation",
+    "aligned-allocation",
+    "aligned-new",
+    "threadsafe-statics",
+    "PIC",
+    "pic",
+    "PIE",
+    "pie",
+    "blocks",
+    "openmp",
+    "openmp-simd",
+    "fast-math",
+    "finite-math-only",
+    "math-errno",
+    "common",
+    "lax-vector-conversions",
+    "operator-names",
+    "dollars-in-identifiers",
+    "trigraphs",
+    "elide-constructors",
+    "relaxed-template-template-args",
+    "strict-enums",
+    "strict-flex-arrays",
+    "access-control",
+    "nonansi-builtins",
+    "implicit-templates",
+    "visibility-inlines-hidden",
+    "stack-protector",
+    "stack-protector-strong",
+    "stack-protector-all",
+    "omit-frame-pointer",
+    "inline",
+    "inline-functions",
+    "unroll-loops",
+    "function-sections",
+    "data-sections",
+    "asynchronous-unwind-tables",
+    "unwind-tables",
+    "merge-constants",
+    "rounding-math",
+    "tree-vectorize",
+    "vectorize",
+    "plt",
+    "semantic-interposition",
+    "stack-clash-protection",
+    "stack-check",
+    "zero-initialized-in-bss",
+    "jump-tables",
+    "ident",
+    "optimize-sibling-calls",
+    "delete-null-pointer-checks",
+    "gnu-unique",
+    "use-cxa-atexit",
+    "new-ttp-matching",
+]
+_F_VALUES = [
+    "visibility",
+    "template-depth",
+    "constexpr-depth",
+    "constexpr-steps",
+    "constexpr-ops-limit",
+    "constexpr-loop-limit",
+    "bracket-depth",
+    "sanitize",
+    "sanitize-recover",
+    "sanitize-trap",
+    "cf-protection",
+    "lax-vector-conversions",
+    "abi-version",
+    "strict-flex-arrays",
+    "fp-contract",
+    "fp-model",
+    "input-charset",
+    "exec-charset",
+    "wide-exec-charset",
+    "tls-model",
+    "zero-call-used-regs",
+    "trivial-auto-var-init",
+    "inline-limit",
+    "ms-compatibility-version",
+    "pack-struct",
+    "openmp",
+]
+_M_NAMES = [
+    "32",
+    "64",
+    "x32",
+    "16",
+    "thumb",
+    "arm",
+    "mmx",
+    "sse",
+    "sse2",
+    "sse3",
+    "ssse3",
+    "sse4",
+    "sse4.1",
+    "sse4.2",
+    "sse4a",
+    "avx",
+    "avx2",
+    "avx512f",
+    "avx512bw",
+    "avx512cd",
+    "avx512dq",
+    "avx512vl",
+    "avx512vnni",
+    "avx512vbmi",
+    "fma",
+    "fma4",
+    "f16c",
+    "bmi",
+    "bmi2",
+    "lzcnt",
+    "popcnt",
+    "aes",
+    "pclmul",
+    "sha",
+    "adx",
+    "rdrnd",
+    "rdseed",
+    "movbe",
+    "crc32",
+    "cx16",
+    "red-zone",
+    "soft-float",
+    "hard-float",
+    "unaligned-access",
+    "outline-atomics",
+    "omit-leaf-frame-pointer",
+    "stackrealign",
+    "general-regs-only",
+    "altivec",
+    "vsx",
+    "relax",
+    "ms-bitfields",
+]
+_M_VALUES = [
+    "arch",
+    "cpu",
+    "tune",
+    "fpu",
+    "float-abi",
+    "abi",
+    "cmodel",
+    "fpmath",
+    "macosx-version-min",
+    "macos-version-min",
+    "ios-version-min",
+    "iphoneos-version-min",
+    "mcu",
+    "branch-protection",
+    "stack-alignment",
+    "preferred-stack-boundary",
+    "regparm",
+    "tls-dialect",
+    "tls-size",
+    "indirect-branch",
+    "function-return",
+    "simd",
+]
+
+
+def _names(words: list[str]) -> str:
+    return "|".join(re.escape(w) for w in words)
+
+
+_SWITCH = re.compile(
+    rf"-f(?:no-)?(?:{_names(_F_NAMES)})|-f(?:no-)?(?:{_names(_F_VALUES)})=[A-Za-z0-9_.,+-]+"
+    rf"|-m(?:no-)?(?:{_names(_M_NAMES)})|-m(?:{_names(_M_VALUES)})=[A-Za-z0-9_.,+-]+"
 )
+# debug info, messages, profiling and link-time switches: they don't change whether a file compiles, so
+# dropping them is not reported
 _QUIET_NO = re.compile(
-    r"-(?:fdiagnostics|fcolor|fansi|fmax-errors|ferror-limit|fsyntax-only|flto|fprofile|ftime|fdump"
-    r"|f[a-z]+-prefix-map)"
+    r"-(?:g(?!cc).*|fdiagnostics.*|f(?:no-)?color-diagnostics|fansi.*|fmax-errors.*|ferror-limit.*|fsyntax-only"
+    r"|f(?:no-)?lto.*|fprofile.*|ftime.*|fdump.*|f[a-z]+-prefix-map=.*)"
 )
 _PATH_FLAGS = ("-isystem", "-iquote", "-idirafter", "-include", "-imacros", "-iframework", "-isysroot",
                "--sysroot", "-I", "-F")  # fmt: skip
@@ -155,13 +352,9 @@ _OTHER_VALUE = {"-Xclang", "-mllvm", "-Xpreprocessor", "-Xassembler", "-B", "-wr
                 "-aux-info"}  # fmt: skip
 
 
-# a switch about any of these can name a file to load, even without a slash (`-fcas-plugin-path=x.dylib`)
-_SWITCH_WORDS = re.compile(r"plugin|path|load|exec|linker|file|-dir|fcas")
-
-
-def _safe_switch(a: str) -> bool:
-    name = a.partition("=")[0]
-    return bool(_SWITCH.fullmatch(a)) and not _SWITCH_NO.match(a) and not _SWITCH_WORDS.search(name)
+def _shown(flag: str) -> str:
+    """The flag without its value: a value can be a path on this machine."""
+    return re.split(r"[=/ ]", flag, maxsplit=1)[0] or "an extra input file"
 
 
 def _real(value: str, directory: str) -> str:
@@ -178,9 +371,12 @@ def safe_flags(args: Iterable[str], directory: str) -> tuple[list[str], list[str
         a = rest[i]
         value = rest[i + 1] if i + 1 < len(rest) else None
         i += 1
+        if a.startswith("@"):  # a response file left unread: the compiler would read any flag from it
+            dropped.append("@file")
+            continue
         if a in ("-D", "-U", "-arch", "-target", "--param", "-x"):
             i += 1
-            if value is None or (a == "-x" and value not in _LANGUAGES) or (
+            if value is None or value.startswith(("@", "-")) or (a == "-x" and value not in _LANGUAGES) or (
                 a in ("-arch", "-target", "--param") and not re.fullmatch(r"[A-Za-z0-9_.=-]+", value)
             ):  # fmt: skip
                 dropped.append(a)
@@ -189,7 +385,7 @@ def safe_flags(args: Iterable[str], directory: str) -> tuple[list[str], list[str
             continue
         if a in _PATH_FLAGS:
             i += 1
-            if value is None:
+            if value is None or value.startswith(("@", "-")):
                 dropped.append(a)
             elif a in ("-include", "-imacros") and not os.path.exists(os.path.join(directory, value)):
                 keep += [a, value]  # then the compiler looks for it in the include folders
@@ -201,7 +397,7 @@ def safe_flags(args: Iterable[str], directory: str) -> tuple[list[str], list[str
             continue
         if a in _OTHER_VALUE:
             i += 1
-            dropped.append(f"{a} {value}" if value else a)
+            dropped.append(a)
             continue
         if a.startswith(("-D", "-U")) or (a.startswith("-x") and a[2:] in _LANGUAGES):
             keep.append(a)
@@ -220,12 +416,12 @@ def safe_flags(args: Iterable[str], directory: str) -> tuple[list[str], list[str
                 continue
         elif _LINK.fullmatch(a):
             continue
-        elif _PLAIN.fullmatch(a) or _WARNING.fullmatch(a) or _safe_switch(a):
+        elif _PLAIN.fullmatch(a) or _WARNING.fullmatch(a) or _SWITCH.fullmatch(a):
             keep.append(a)
             continue
         elif _QUIET_NO.match(a):
             continue
-        dropped.append(a)
+        dropped.append(_shown(a))
     return keep, dropped
 
 
@@ -256,7 +452,7 @@ def load_commands(db: Path, root: Path, excludes: list[str]) -> list[Command]:
                 directory,
                 Path(raw[0]).name.removesuffix(".exe"),
                 tuple(keep),
-                tuple(dropped + [f"@{s}" for s in skipped]),
+                tuple(dropped + ["@file"] * bool(skipped)),
                 unit_language(CompileUnit(src, directory, keep)),
             )
         )
@@ -326,7 +522,7 @@ def compile_check(
     left = deadline - time.monotonic()
     if left <= 0:
         raise Refused("the time budget ran out")
-    cmd = [cc.path, *c.flags, "-fsyntax-only"]
+    cmd = [cc.path, "-fsyntax-only", *c.flags]  # first, so no flag of the repo can swallow it
     stdin = None
     if cc.is_clang:
         cmd += ["-ferror-limit=0", "-fno-color-diagnostics", "-fno-caret-diagnostics"]

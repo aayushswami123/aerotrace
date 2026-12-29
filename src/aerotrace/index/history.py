@@ -87,6 +87,7 @@ class Outliner:
         # Other files of the same change, so one version is parsed with its own headers: git mode, the
         # changed files as they were at the base; patch mode, the patched files (in memory).
         self.base_overlay: dict[str, str] = {}
+        self.base_sha: str | None = None  # git mode: the commit the change is compared with
         self.new_overlay: dict[str, str] = {}
         self.ref_lines: dict[str, frozenset[int]] = {}  # patch mode: changed lines (new side) by file
         self.parses = 0  # libclang parses done (the same text is parsed once)

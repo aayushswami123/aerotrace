@@ -10,6 +10,7 @@ remove anything AeroTrace found or could not follow. A file with no compiler ans
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import tempfile
 import time
@@ -19,9 +20,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from aerotrace.analysis import diff
-from aerotrace.index.build import unit_files
+from aerotrace.index.build import remembered, unit_files
 from aerotrace.toolchain import compiler as cc_mod
-from aerotrace.toolchain.compdb import SOURCE_EXTS, find_compdb
+from aerotrace.toolchain import git
+from aerotrace.toolchain.compdb import SOURCE_EXTS, find_compdb, is_excluded
 from aerotrace.toolchain.compiler import Command, Compiler, Diagnostic, Refused
 from aerotrace.toolchain.unidiff import FileDiff
 
@@ -51,18 +53,30 @@ class _Change:
     hidden: set[str]  # patch mode: gone, but still on disk, where the compiler would find them
 
 
-def _read_change(root: Path, diffs: list[FileDiff], mode: str, base: dict[str, str]) -> _Change:
+def _read_change(root: Path, diffs: list[FileDiff], mode: str, sha: str | None) -> _Change:
+    """Raises Refused when a changed file can't be read: with a part of the change missing, the errors would
+    not be about the change."""
     touched = {p for fd in diffs for p in (fd.old_path, fd.new_path) if p}
     created = {fd.new_path for fd in diffs if fd.new_path and fd.old_path is None}
     kept = {fd.new_path for fd in diffs if fd.new_path}
     gone = {fd.old_path for fd in diffs if fd.old_path} - kept
     if mode == "git":  # the change is on disk
-        return _Change({}, dict(base), touched, created, gone, set())
+        before = {}
+        for fd in diffs:  # every changed file, also the ones that are not C or C++ (a .def or .inc)
+            if fd.old_path and not fd.binary and sha is not None:
+                text = git.show(root, sha, fd.old_path)
+                if text is None:
+                    raise Refused(f"the old version of {fd.old_path} could not be read")
+                before[fd.old_path] = text
+        return _Change({}, before, touched, created, gone, set())
     after = {}
     for fd in diffs:
-        text = diff.patched_text(root, fd) if fd.new_path and not fd.binary else None
-        if fd.new_path and text is not None:
-            after[fd.new_path] = text
+        if fd.new_path is None:
+            continue
+        text = None if fd.binary else diff.patched_text(root, fd)
+        if text is None:
+            raise Refused(f"the patch could not be applied to {fd.new_path}")
+        after[fd.new_path] = text
     return _Change(after, {}, touched, created, gone, gone)
 
 
@@ -71,7 +85,7 @@ def _is_source(rel: str) -> bool:
 
 
 def _reached(
-    commands: list[Command], change: _Change, deps: dict[str, frozenset[str]], broken: set[str]
+    commands: list[Command], change: _Change, deps: dict[str, frozenset[str] | None], broken: set[str]
 ) -> list[Command]:
     """The sources the change can reach: edited, including an edited file, or with unknown includes (not
     parsed; or parsed with errors when a file was removed, as its include is then no longer recorded).
@@ -91,27 +105,54 @@ def _reached(
     return sorted(out, key=lambda c: c.rel not in change.touched)
 
 
+def _known_includes(
+    commands: list[Command], change: _Change, root: Path, excludes: list[str]
+) -> dict[str, frozenset[str] | None]:
+    """What each source includes, or None when the index can't tell for this change. The index read the first
+    build variant only and leaves out excluded files, so when an included file changed, a source with several
+    variants (another `#if` may include it), or any source when the file is excluded, is not known."""
+    others = [t for t in change.touched if not _is_source(t)]
+    if any(is_excluded(t, excludes) for t in others):
+        return {}
+    variants = Counter(c.rel for c in commands)
+    known = unit_files(root)
+    return {r: None if others and variants[r] > 1 else f for r, f in known.items()}
+
+
+_PLACE = re.compile(r":\d+:\d+")
+
+
+def _same(d: Diagnostic) -> tuple[str, str]:
+    """An error without line numbers: some texts name a place (`unnamed struct at a.c:12:3`) that moves."""
+    return d.file, _PLACE.sub("", d.text)
+
+
 def ask(
     conn: sqlite3.Connection,
     root: Path,
     diffs: list[FileDiff],
     *,
     mode: str,
-    base: dict[str, str],
+    sha: str | None,
     build_dir: Path | None = None,
     budget: float = BUDGET_SECONDS,
 ) -> Report:
-    """`base`: git mode, the old text of the changed files. `budget`: seconds for all files (0 = no limit)."""
+    """`sha`: git mode, the commit the change is compared with. `budget`: seconds for all files (0 = no limit)."""
     root = Path(os.path.realpath(root))
     rep = Report()
     db = find_compdb(root, build_dir)
     if db is None:
         rep.unanswered["there is no compile_commands.json, so the real build flags are not known"] = []
         return rep
-    change = _read_change(root, diffs, mode, base)
+    try:
+        change = _read_change(root, diffs, mode, sha)
+    except Refused as e:
+        rep.unanswered[str(e)] = []
+        return rep
     broken = {r["path"] for r in conn.execute("SELECT path FROM files WHERE is_unit = 1 AND error_count > 0")}
-    deps = unit_files(root)
-    todo = _reached(cc_mod.load_commands(db, root, []), change, deps, broken)
+    commands = cc_mod.load_commands(db, root, [])
+    deps = _known_includes(commands, change, root, remembered(root)[1])
+    todo = _reached(commands, change, deps, broken)
     rep.files, rep.variants = len({c.rel for c in todo}), len(todo)
     if not todo:
         rep.unanswered["no source file in compile_commands.json uses the changed files"] = []
@@ -164,11 +205,11 @@ def ask(
             except Refused:
                 # it does not compile now; whether it did before is not known, so the break is not sure
                 return [(d, False) for d in now.errors], None, True
-            left = Counter((d.file, d.text) for d in old.errors)
+            left = Counter(_same(d) for d in old.errors)
             fresh = []
             for d in now.errors:
-                if left[(d.file, d.text)] > 0:
-                    left[(d.file, d.text)] -= 1
+                if left[_same(d)] > 0:
+                    left[_same(d)] -= 1
                 else:
                     fresh.append((d, True))
             why = (

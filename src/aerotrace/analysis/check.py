@@ -1206,19 +1206,33 @@ class _Run:
         """Every error the change causes is a BREAKS with the compiler's own words. This only adds: a clean
         compile removes nothing found or not followed by the rest of the check."""
         self.res.compiler = rep
+        places: dict[str, list[tuple]] = {}  # function or file -> its errors, in order
+        fns: dict[str, Fn] = {}
         for d, name, sure in rep.errors:
-            level = EXACT if sure else PROBABLE
-            why = f"{name} says at line {d.line}: {d.text}"
-            if not sure:
-                why += (
-                    " (it could not be compiled as it was before, so this error may be older than the change)"
-                )
             fn = self._fn_at(d.file, d.line)
+            key = fn.id if fn is not None else f"file:{d.file}"
+            places.setdefault(key, []).append((d, name, sure))
             if fn is not None:
-                self.fn_node(fn, "breaks", level, "exact", why, 1, None, None, [d.line])
+                fns[key] = fn
+        for key, errors in places.items():
+            d, name, sure = next((e for e in errors if e[2]), errors[0])
+            level, lines = EXACT if sure else PROBABLE, sorted({e[0].line for e in errors})
+            why = f"{name} says at line {d.line}: {d.text}"
+            if len(errors) > 1:
+                why += f" (and {_n(len(errors) - 1, 'more error')} here)"
+            if not sure:
+                why += "; the old version could not be compiled, so this error may be older than the change"
+            nodes = self.res.nodes
+            cur = nodes.get(BREAKS_ID.format(key)) or nodes.get(key)
+            if cur is not None and cur.status == "breaks":  # already found: add the compiler's words to it
+                cur.why = f"{cur.why}; {why}"
+                cur.lines = sorted({*cur.lines, *lines})
+                cur.certainty = EXACT if sure else cur.certainty
+            elif key in fns:
+                self.fn_node(fns[key], "breaks", level, "exact", why, 1, None, None, lines)
             else:  # a type, a global, a macro, an include: the file itself is what does not build
-                self.add(Node(f"file:{d.file}", d.file, "file", d.file, d.line, "breaks", level, "exact", why, 1,
-                              lines=[d.line]))  # fmt: skip
+                self.add(Node(key, d.file, "file", d.file, d.line, "breaks", level, "exact", why, 1,
+                              lines=lines))  # fmt: skip
         for reason, files in rep.unanswered.items():
             some = ", ".join(files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
             self.blind(
@@ -1387,7 +1401,7 @@ def run(
     r.compile_users(outliner)
     if compile_budget is not None:
         r.compiler_answers(
-            compiled.ask(conn, root, diffs, mode=mode, base=outliner.base_overlay,
+            compiled.ask(conn, root, diffs, mode=mode, sha=outliner.base_sha,
                          build_dir=outliner.build_dir, budget=compile_budget)
         )  # fmt: skip
     r.walk_hits()
